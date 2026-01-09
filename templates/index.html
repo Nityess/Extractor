@@ -1,0 +1,359 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - Pharma PDF Extractor{% endblock %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12">
+        <div class="d-flex justify-content-between align-items-center">
+            <h1><i class="bi bi-speedometer2"></i> Dashboard</h1>
+            <div>
+                {% if pending_count > 0 and not is_processing %}
+                <button id="startProcessingBtn" class="btn btn-success btn-lg" {% if not has_api_key %}disabled{% endif %}>
+                    <i class="bi bi-play-fill"></i> Start Processing
+                </button>
+                {% elif is_processing %}
+                <button class="btn btn-warning btn-lg" disabled>
+                    <i class="bi bi-arrow-repeat spin"></i> Processing...
+                </button>
+                {% else %}
+                <a href="{{ url_for('upload') }}" class="btn btn-primary btn-lg">
+                    <i class="bi bi-cloud-upload"></i> Upload PDFs
+                </a>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Stats Cards -->
+<div class="row mb-4">
+    <div class="col-md-3">
+        <div class="card bg-primary text-white">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-center">
+                    <div>
+                        <h6 class="card-subtitle mb-2">Pending PDFs</h6>
+                        <h2 class="card-title mb-0" id="pendingCount">{{ pending_count }}</h2>
+                    </div>
+                    <i class="bi bi-hourglass-split display-4 opacity-50"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card bg-success text-white">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-center">
+                    <div>
+                        <h6 class="card-subtitle mb-2">Processed</h6>
+                        <h2 class="card-title mb-0" id="processedCount">{{ processed_count }}</h2>
+                    </div>
+                    <i class="bi bi-check-circle display-4 opacity-50"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card bg-warning">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-center">
+                    <div>
+                        <h6 class="card-subtitle mb-2">Flagged Rows</h6>
+                        <h2 class="card-title mb-0" id="flaggedCount">{{ flagged_rows }}</h2>
+                    </div>
+                    <i class="bi bi-flag display-4 opacity-50"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card bg-danger text-white">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-center">
+                    <div>
+                        <h6 class="card-subtitle mb-2">Failed PDFs</h6>
+                        <h2 class="card-title mb-0" id="failedCount">{{ failed_count }}</h2>
+                    </div>
+                    <i class="bi bi-x-circle display-4 opacity-50"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Progress Section (hidden by default) -->
+<div id="progressSection" class="card mb-4 {% if not is_processing %}d-none{% endif %}">
+    <div class="card-header bg-primary text-white">
+        <h5 class="mb-0"><i class="bi bi-arrow-repeat spin"></i> Processing Progress</h5>
+    </div>
+    <div class="card-body">
+        <div class="mb-3">
+            <div class="d-flex justify-content-between mb-1">
+                <span id="progressText">Processing...</span>
+                <span id="progressPercent">0%</span>
+            </div>
+            <div class="progress" style="height: 25px;">
+                <div id="progressBar" class="progress-bar progress-bar-striped progress-bar-animated"
+                     role="progressbar" style="width: 0%"></div>
+            </div>
+        </div>
+        <div class="text-muted">
+            <small>Current file: <span id="currentFile">-</span></small>
+        </div>
+    </div>
+</div>
+
+<!-- Log Section -->
+<div class="card mb-4">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="mb-0"><i class="bi bi-terminal"></i> Processing Logs</h5>
+        <button id="clearLogsBtn" class="btn btn-sm btn-outline-secondary">
+            <i class="bi bi-trash"></i> Clear
+        </button>
+    </div>
+    <div class="card-body">
+        <div id="logContainer" class="log-container bg-dark text-light p-3 rounded"
+             style="height: 200px; overflow-y: auto; font-family: monospace; font-size: 0.85rem;">
+            <div class="text-muted">No logs yet. Start processing to see activity.</div>
+        </div>
+    </div>
+</div>
+
+<!-- Data Preview Section -->
+<div class="row mb-4">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header">
+                <ul class="nav nav-tabs card-header-tabs" role="tablist">
+                    <li class="nav-item">
+                        <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#extractedTab">
+                            <i class="bi bi-table"></i> Extracted Data
+                            <span class="badge bg-success">{{ extracted_rows }}</span>
+                        </button>
+                    </li>
+                    <li class="nav-item">
+                        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#flaggedTab">
+                            <i class="bi bi-flag"></i> Flagged
+                            <span class="badge bg-warning text-dark">{{ flagged_rows }}</span>
+                        </button>
+                    </li>
+                    <li class="nav-item">
+                        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#failedTab">
+                            <i class="bi bi-x-circle"></i> Failed
+                            <span class="badge bg-danger">{{ failed_count }}</span>
+                        </button>
+                    </li>
+                </ul>
+            </div>
+            <div class="card-body">
+                <div class="tab-content">
+                    <div class="tab-pane fade show active" id="extractedTab">
+                        <div id="extractedPreview" class="table-responsive">
+                            <p class="text-muted">Click to load preview...</p>
+                        </div>
+                        <button class="btn btn-outline-primary btn-sm" onclick="loadPreview('extracted')">
+                            <i class="bi bi-arrow-clockwise"></i> Load Preview
+                        </button>
+                    </div>
+                    <div class="tab-pane fade" id="flaggedTab">
+                        <div id="flaggedPreview" class="table-responsive">
+                            <p class="text-muted">Click to load preview...</p>
+                        </div>
+                        <button class="btn btn-outline-primary btn-sm" onclick="loadPreview('flagged')">
+                            <i class="bi bi-arrow-clockwise"></i> Load Preview
+                        </button>
+                    </div>
+                    <div class="tab-pane fade" id="failedTab">
+                        <div id="failedPreview" class="table-responsive">
+                            <p class="text-muted">Click to load preview...</p>
+                        </div>
+                        <button class="btn btn-outline-primary btn-sm" onclick="loadPreview('failed')">
+                            <i class="bi bi-arrow-clockwise"></i> Load Preview
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="card-footer">
+                <a href="{{ url_for('download_excel') }}" class="btn btn-success" {% if extracted_rows == 0 %}disabled{% endif %}>
+                    <i class="bi bi-download"></i> Download Excel
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- API Key Modal -->
+<div class="modal fade" id="apiKeyModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-key"></i> Enter Gemini API Key</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <form id="apiKeyForm">
+                <div class="modal-body">
+                    <p>Enter your Google Gemini API key to start processing PDFs.</p>
+                    <div class="mb-3">
+                        <label for="apiKey" class="form-label">API Key</label>
+                        <input type="password" class="form-control" id="apiKey" name="api_key" required>
+                        <div class="form-text">
+                            Get your API key from <a href="https://makersuite.google.com/app/apikey" target="_blank">Google AI Studio</a>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="bi bi-play-fill"></i> Start Processing
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const socket = io();
+    const hasApiKey = {{ 'true' if has_api_key else 'false' }};
+    const isProcessing = {{ 'true' if is_processing else 'false' }};
+
+    // Start processing button
+    const startBtn = document.getElementById('startProcessingBtn');
+    if (startBtn) {
+        startBtn.addEventListener('click', function() {
+            if (!hasApiKey) {
+                const modal = new bootstrap.Modal(document.getElementById('apiKeyModal'));
+                modal.show();
+            } else {
+                startProcessing();
+            }
+        });
+    }
+
+    // API key form
+    document.getElementById('apiKeyForm').addEventListener('submit', function(e) {
+        e.preventDefault();
+        const apiKey = document.getElementById('apiKey').value;
+        startProcessing(apiKey);
+        bootstrap.Modal.getInstance(document.getElementById('apiKeyModal')).hide();
+    });
+
+    function startProcessing(apiKey = null) {
+        const formData = new FormData();
+        if (apiKey) {
+            formData.append('api_key', apiKey);
+        }
+
+        fetch('/process', {
+            method: 'POST',
+            body: formData
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.error) {
+                alert('Error: ' + data.error);
+            } else {
+                document.getElementById('progressSection').classList.remove('d-none');
+                if (startBtn) startBtn.disabled = true;
+            }
+        });
+    }
+
+    // Socket.IO events
+    socket.on('progress', function(data) {
+        document.getElementById('progressSection').classList.remove('d-none');
+        document.getElementById('progressBar').style.width = data.percentage + '%';
+        document.getElementById('progressPercent').textContent = data.percentage + '%';
+        document.getElementById('progressText').textContent = `Processing ${data.current} of ${data.total}`;
+        document.getElementById('currentFile').textContent = data.filename;
+        document.getElementById('pendingCount').textContent = data.total - data.current;
+    });
+
+    socket.on('log', function(log) {
+        addLogEntry(log);
+    });
+
+    socket.on('complete', function(data) {
+        document.getElementById('progressSection').classList.add('d-none');
+        document.getElementById('processedCount').textContent = data.processed;
+        document.getElementById('failedCount').textContent = data.failed;
+        document.getElementById('flaggedCount').textContent = data.flagged;
+        addLogEntry({timestamp: new Date().toLocaleTimeString(), level: 'success', message: 'Processing complete!'});
+        location.reload();
+    });
+
+    socket.on('error', function(data) {
+        addLogEntry({timestamp: new Date().toLocaleTimeString(), level: 'error', message: 'Error: ' + data.message});
+    });
+
+    function addLogEntry(log) {
+        const container = document.getElementById('logContainer');
+        const firstChild = container.firstElementChild;
+        if (firstChild && firstChild.classList.contains('text-muted')) {
+            container.innerHTML = '';
+        }
+
+        const colorMap = {
+            'info': 'text-info',
+            'success': 'text-success',
+            'warning': 'text-warning',
+            'error': 'text-danger'
+        };
+
+        const entry = document.createElement('div');
+        entry.className = colorMap[log.level] || 'text-light';
+        entry.textContent = `[${log.timestamp}] ${log.message}`;
+        container.appendChild(entry);
+        container.scrollTop = container.scrollHeight;
+    }
+
+    // Clear logs
+    document.getElementById('clearLogsBtn').addEventListener('click', function() {
+        document.getElementById('logContainer').innerHTML = '<div class="text-muted">Logs cleared.</div>';
+    });
+
+    // Check initial processing state
+    if (isProcessing) {
+        document.getElementById('progressSection').classList.remove('d-none');
+    }
+});
+
+function loadPreview(sheet) {
+    const container = document.getElementById(sheet + 'Preview');
+    container.innerHTML = '<div class="text-center py-3"><i class="bi bi-arrow-repeat spin"></i> Loading...</div>';
+
+    fetch('/preview/' + sheet)
+        .then(response => response.json())
+        .then(data => {
+            if (data.error) {
+                container.innerHTML = '<p class="text-danger">' + data.error + '</p>';
+                return;
+            }
+
+            if (data.rows.length === 0) {
+                container.innerHTML = '<p class="text-muted">No data available.</p>';
+                return;
+            }
+
+            let html = '<table class="table table-striped table-sm"><thead><tr>';
+            data.headers.forEach(h => html += '<th>' + h + '</th>');
+            html += '</tr></thead><tbody>';
+
+            data.rows.forEach(row => {
+                html += '<tr>';
+                row.forEach(cell => html += '<td>' + (cell || '-') + '</td>');
+                html += '</tr>';
+            });
+
+            html += '</tbody></table>';
+            html += '<small class="text-muted">Showing ' + data.showing + ' of ' + data.count + ' rows</small>';
+
+            container.innerHTML = html;
+        });
+}
+</script>
+{% endblock %}

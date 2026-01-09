@@ -1,0 +1,134 @@
+/* Custom styles for Pharma PDF Extractor */
+
+/* Animations */
+@keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+.spin {
+    animation: spin 1s linear infinite;
+}
+
+/* Upload area */
+.upload-area {
+    cursor: pointer;
+    transition: all 0.3s ease;
+    border-style: dashed !important;
+}
+
+.upload-area:hover,
+.upload-area.dragover {
+    background-color: #e8f4f8;
+    border-color: #0d6efd !important;
+}
+
+/* Log container */
+.log-container {
+    font-family: 'Courier New', Consolas, monospace;
+    font-size: 0.85rem;
+    line-height: 1.4;
+}
+
+.log-container div {
+    padding: 2px 0;
+}
+
+/* Card hover effects */
+.card {
+    transition: box-shadow 0.3s ease;
+}
+
+.card:hover {
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+/* Stats cards */
+.card.bg-primary:hover,
+.card.bg-success:hover,
+.card.bg-warning:hover,
+.card.bg-danger:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
+}
+
+/* Progress bar */
+.progress {
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+.progress-bar {
+    transition: width 0.3s ease;
+}
+
+/* Table styles */
+.table-responsive {
+    max-height: 400px;
+    overflow-y: auto;
+}
+
+.table th {
+    position: sticky;
+    top: 0;
+    background: white;
+    z-index: 1;
+}
+
+/* File list */
+.file-list {
+    max-height: 300px;
+    overflow-y: auto;
+}
+
+/* Badge styles */
+.badge {
+    font-weight: 500;
+}
+
+/* Button improvements */
+.btn-lg {
+    padding: 0.75rem 1.5rem;
+}
+
+/* Navbar */
+.navbar-brand i {
+    margin-right: 0.5rem;
+}
+
+/* Footer */
+footer {
+    margin-top: auto;
+}
+
+/* Responsive adjustments */
+@media (max-width: 768px) {
+    .display-1 {
+        font-size: 3rem;
+    }
+
+    .display-4 {
+        font-size: 2rem;
+    }
+
+    .card-body h2 {
+        font-size: 1.5rem;
+    }
+}
+
+/* Dark mode support */
+@media (prefers-color-scheme: dark) {
+    .log-container {
+        background-color: #1a1a1a !important;
+    }
+}
+
+/* Print styles */
+@media print {
+    .navbar,
+    footer,
+    .btn,
+    #progressSection {
+        display: none !important;
+    }
+}

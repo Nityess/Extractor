@@ -1,0 +1,254 @@
+{% extends "base.html" %}
+
+{% block title %}Upload PDFs - Pharma PDF Extractor{% endblock %}
+
+{% block content %}
+<div class="row">
+    <div class="col-lg-8">
+        <div class="card">
+            <div class="card-header">
+                <h4 class="mb-0"><i class="bi bi-cloud-upload"></i> Upload PDF Files</h4>
+            </div>
+            <div class="card-body">
+                <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data" id="uploadForm">
+                    <div class="upload-area p-5 text-center border border-2 border-dashed rounded mb-3" id="dropZone">
+                        <i class="bi bi-cloud-upload display-1 text-primary"></i>
+                        <h4 class="mt-3">Drag & Drop PDF files here</h4>
+                        <p class="text-muted">or click to browse</p>
+                        <input type="file" class="d-none" id="fileInput" name="files" multiple accept=".pdf">
+                        <button type="button" class="btn btn-outline-primary" onclick="document.getElementById('fileInput').click()">
+                            <i class="bi bi-folder2-open"></i> Browse Files
+                        </button>
+                    </div>
+
+                    <div id="fileList" class="mb-3"></div>
+
+                    <div class="d-flex justify-content-between align-items-center">
+                        <span id="fileCount" class="text-muted">No files selected</span>
+                        <button type="submit" class="btn btn-success btn-lg" id="uploadBtn" disabled>
+                            <i class="bi bi-upload"></i> Upload Files
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- File Browser -->
+        <div class="card mt-4">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0"><i class="bi bi-folder"></i> Input Folder</h5>
+                <button class="btn btn-sm btn-outline-danger" onclick="clearFolder('input')">
+                    <i class="bi bi-trash"></i> Clear All
+                </button>
+            </div>
+            <div class="card-body">
+                <div id="inputFiles" class="file-list">
+                    <p class="text-muted">Loading...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="bi bi-info-circle"></i> Upload Instructions</h5>
+            </div>
+            <div class="card-body">
+                <ol class="mb-0">
+                    <li class="mb-2">Select or drag-and-drop PDF files</li>
+                    <li class="mb-2">Click "Upload Files" to add them to the queue</li>
+                    <li class="mb-2">Go to Dashboard to start processing</li>
+                    <li class="mb-2">Download the Excel file with results</li>
+                </ol>
+            </div>
+        </div>
+
+        <div class="card mt-4">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="bi bi-file-pdf"></i> Expected PDF Structure</h5>
+            </div>
+            <div class="card-body">
+                <ul class="mb-0 small">
+                    <li><strong>Page 1:</strong> Credit Note</li>
+                    <li><strong>Page 2:</strong> Claim Letter with products</li>
+                    <li><strong>Pages 3-15:</strong> Other invoices (ignored)</li>
+                    <li><strong>Pages 16+:</strong> YETI PHARMACHEM invoices</li>
+                </ul>
+            </div>
+        </div>
+
+        <div class="card mt-4">
+            <div class="card-header bg-warning">
+                <h5 class="mb-0"><i class="bi bi-exclamation-triangle"></i> Important Notes</h5>
+            </div>
+            <div class="card-body">
+                <ul class="mb-0 small">
+                    <li>Only PDF files are accepted</li>
+                    <li>Maximum file size: 50MB per file</li>
+                    <li>Scanned documents work best at 200+ DPI</li>
+                    <li>Files are processed in batch order</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_css %}
+<style>
+.upload-area {
+    cursor: pointer;
+    transition: all 0.3s ease;
+}
+.upload-area:hover, .upload-area.dragover {
+    background-color: #e8f4f8;
+    border-color: #0d6efd !important;
+}
+.file-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.5rem;
+    border-bottom: 1px solid #dee2e6;
+}
+.file-item:last-child {
+    border-bottom: none;
+}
+</style>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const fileList = document.getElementById('fileList');
+    const fileCount = document.getElementById('fileCount');
+    const uploadBtn = document.getElementById('uploadBtn');
+    let selectedFiles = [];
+
+    // Drag and drop
+    dropZone.addEventListener('dragover', function(e) {
+        e.preventDefault();
+        dropZone.classList.add('dragover');
+    });
+
+    dropZone.addEventListener('dragleave', function(e) {
+        e.preventDefault();
+        dropZone.classList.remove('dragover');
+    });
+
+    dropZone.addEventListener('drop', function(e) {
+        e.preventDefault();
+        dropZone.classList.remove('dragover');
+        handleFiles(e.dataTransfer.files);
+    });
+
+    dropZone.addEventListener('click', function() {
+        fileInput.click();
+    });
+
+    fileInput.addEventListener('change', function() {
+        handleFiles(this.files);
+    });
+
+    function handleFiles(files) {
+        for (let file of files) {
+            if (file.type === 'application/pdf' && !selectedFiles.find(f => f.name === file.name)) {
+                selectedFiles.push(file);
+            }
+        }
+        updateFileList();
+    }
+
+    function updateFileList() {
+        if (selectedFiles.length === 0) {
+            fileList.innerHTML = '';
+            fileCount.textContent = 'No files selected';
+            uploadBtn.disabled = true;
+            return;
+        }
+
+        let html = '<div class="list-group">';
+        selectedFiles.forEach((file, index) => {
+            const size = (file.size / 1024).toFixed(1);
+            html += `
+                <div class="list-group-item d-flex justify-content-between align-items-center">
+                    <span><i class="bi bi-file-pdf text-danger"></i> ${file.name}</span>
+                    <span>
+                        <span class="badge bg-secondary me-2">${size} KB</span>
+                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="removeFile(${index})">
+                            <i class="bi bi-x"></i>
+                        </button>
+                    </span>
+                </div>
+            `;
+        });
+        html += '</div>';
+
+        fileList.innerHTML = html;
+        fileCount.textContent = `${selectedFiles.length} file(s) selected`;
+        uploadBtn.disabled = false;
+
+        // Update file input
+        const dt = new DataTransfer();
+        selectedFiles.forEach(f => dt.items.add(f));
+        fileInput.files = dt.files;
+    }
+
+    window.removeFile = function(index) {
+        selectedFiles.splice(index, 1);
+        updateFileList();
+    };
+
+    // Load input folder files
+    loadInputFiles();
+});
+
+function loadInputFiles() {
+    fetch('/files/input')
+        .then(response => response.json())
+        .then(data => {
+            const container = document.getElementById('inputFiles');
+            if (data.files.length === 0) {
+                container.innerHTML = '<p class="text-muted">No files in input folder</p>';
+                return;
+            }
+
+            let html = '<div class="table-responsive"><table class="table table-sm">';
+            html += '<thead><tr><th>Filename</th><th>Size</th><th>Modified</th></tr></thead><tbody>';
+
+            data.files.forEach(file => {
+                html += `<tr>
+                    <td><i class="bi bi-file-pdf text-danger"></i> ${file.name}</td>
+                    <td>${file.size}</td>
+                    <td>${file.modified}</td>
+                </tr>`;
+            });
+
+            html += '</tbody></table></div>';
+            html += `<small class="text-muted">${data.count} file(s) in queue</small>`;
+
+            container.innerHTML = html;
+        });
+}
+
+function clearFolder(folder) {
+    if (!confirm(`Are you sure you want to delete all files from the ${folder} folder?`)) {
+        return;
+    }
+
+    fetch(`/clear/${folder}`, {method: 'POST'})
+        .then(response => response.json())
+        .then(data => {
+            if (data.error) {
+                alert('Error: ' + data.error);
+            } else {
+                alert(`Deleted ${data.deleted} files`);
+                location.reload();
+            }
+        });
+}
+</script>
+{% endblock %}

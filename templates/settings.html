@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+
+{% block title %}Settings - Pharma PDF Extractor{% endblock %}
+
+{% block content %}
+<div class="row">
+    <div class="col-lg-6">
+        <div class="card">
+            <div class="card-header">
+                <h4 class="mb-0"><i class="bi bi-key"></i> API Configuration</h4>
+            </div>
+            <div class="card-body">
+                <form action="{{ url_for('settings') }}" method="post">
+                    <div class="mb-3">
+                        <label for="api_key" class="form-label">Google Gemini API Key</label>
+                        <input type="password" class="form-control" id="api_key" name="api_key"
+                               placeholder="Enter your API key">
+                        {% if masked_key %}
+                        <div class="form-text text-success">
+                            <i class="bi bi-check-circle"></i> Current key: {{ masked_key }}
+                        </div>
+                        {% else %}
+                        <div class="form-text text-warning">
+                            <i class="bi bi-exclamation-triangle"></i> No API key configured
+                        </div>
+                        {% endif %}
+                    </div>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="bi bi-save"></i> Save API Key
+                    </button>
+                </form>
+
+                <hr>
+
+                <h6>How to get an API key:</h6>
+                <ol class="small">
+                    <li>Go to <a href="https://makersuite.google.com/app/apikey" target="_blank">Google AI Studio</a></li>
+                    <li>Sign in with your Google account</li>
+                    <li>Click "Create API Key"</li>
+                    <li>Copy the key and paste it above</li>
+                </ol>
+
+                <div class="alert alert-info small">
+                    <i class="bi bi-info-circle"></i> The API key is stored in memory for this session only.
+                    For permanent storage, set the <code>GEMINI_API_KEY</code> environment variable.
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="card">
+            <div class="card-header">
+                <h4 class="mb-0"><i class="bi bi-folder"></i> Folder Management</h4>
+            </div>
+            <div class="card-body">
+                <div class="mb-4">
+                    <h6>Processed PDFs</h6>
+                    <p class="text-muted small mb-2">Successfully processed PDFs are moved here</p>
+                    <button class="btn btn-outline-warning btn-sm" onclick="clearFolder('processed')">
+                        <i class="bi bi-trash"></i> Clear Processed Folder
+                    </button>
+                </div>
+
+                <div class="mb-4">
+                    <h6>Failed PDFs</h6>
+                    <p class="text-muted small mb-2">PDFs that failed processing are moved here</p>
+                    <button class="btn btn-outline-danger btn-sm" onclick="clearFolder('failed')">
+                        <i class="bi bi-trash"></i> Clear Failed Folder
+                    </button>
+                </div>
+
+                <div>
+                    <h6>Input Queue</h6>
+                    <p class="text-muted small mb-2">PDFs waiting to be processed</p>
+                    <button class="btn btn-outline-secondary btn-sm" onclick="clearFolder('input')">
+                        <i class="bi bi-trash"></i> Clear Input Folder
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="card mt-4">
+            <div class="card-header">
+                <h4 class="mb-0"><i class="bi bi-gear"></i> Processing Settings</h4>
+            </div>
+            <div class="card-body">
+                <table class="table table-sm">
+                    <tr>
+                        <td>Batch Save Size</td>
+                        <td><code>10 PDFs</code></td>
+                    </tr>
+                    <tr>
+                        <td>API Rate Limit</td>
+                        <td><code>15 requests/minute</code></td>
+                    </tr>
+                    <tr>
+                        <td>PDF Resolution</td>
+                        <td><code>200 DPI</code></td>
+                    </tr>
+                    <tr>
+                        <td>Max Retry Attempts</td>
+                        <td><code>3</code></td>
+                    </tr>
+                    <tr>
+                        <td>Max Quantity Flag</td>
+                        <td><code>5000</code></td>
+                    </tr>
+                </table>
+                <p class="text-muted small">
+                    Edit <code>config.py</code> to change these settings.
+                </p>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function clearFolder(folder) {
+    if (!confirm(`Are you sure you want to delete all files from the ${folder} folder?`)) {
+        return;
+    }
+
+    fetch(`/clear/${folder}`, {method: 'POST'})
+        .then(response => response.json())
+        .then(data => {
+            if (data.error) {
+                alert('Error: ' + data.error);
+            } else {
+                alert(`Deleted ${data.deleted} files`);
+            }
+        });
+}
+</script>
+{% endblock %}
