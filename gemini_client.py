@@ -75,18 +75,74 @@ Page types:
 - ignore: Medicine Centre invoices (IASR series), emails, or other pages"""
     }
 
-    def __init__(self, api_key: str = None):
+    # Available model names to try (in order of preference)
+    MODEL_NAMES = [
+        'gemini-1.5-flash-latest',
+        'gemini-1.5-flash',
+        'gemini-1.5-pro-latest',
+        'gemini-2.0-flash-exp',
+    ]
+
+    def __init__(self, api_key: str = None, model_name: str = None):
         """
         Initialize Gemini client.
 
         Args:
             api_key: Gemini API key. If not provided, uses config.GEMINI_API_KEY
+            model_name: Specific model name to use. If not provided, uses config or auto-detects.
         """
         self.api_key = api_key or config.GEMINI_API_KEY
         genai.configure(api_key=self.api_key)
-        self.model = genai.GenerativeModel('gemini-1.5-pro')
+
+        # Determine model name: parameter > config > auto-detect
+        model_to_use = model_name or getattr(config, 'GEMINI_MODEL_NAME', '') or None
+
+        # Use specified model or find available one
+        if model_to_use:
+            self.model = genai.GenerativeModel(model_to_use)
+            logger.info(f"Using specified model: {model_to_use}")
+        else:
+            self.model = self._find_available_model()
+
         self.last_request_time = 0
         self.request_delay = config.REQUEST_DELAY
+
+    def _find_available_model(self):
+        """
+        Find an available Gemini model that supports vision.
+
+        Returns:
+            GenerativeModel instance
+        """
+        # First try to list available models
+        try:
+            available_models = []
+            for model in genai.list_models():
+                if 'generateContent' in [m for m in model.supported_generation_methods]:
+                    available_models.append(model.name)
+            logger.info(f"Available models: {available_models}")
+
+            # Try our preferred models in order
+            for model_name in self.MODEL_NAMES:
+                full_name = f"models/{model_name}"
+                if full_name in available_models or model_name in available_models:
+                    logger.info(f"Selected model: {model_name}")
+                    return genai.GenerativeModel(model_name)
+
+            # Fallback to first available model that looks like it supports vision
+            for model_name in available_models:
+                if 'gemini' in model_name.lower() and ('flash' in model_name.lower() or 'pro' in model_name.lower()):
+                    clean_name = model_name.replace('models/', '')
+                    logger.info(f"Using fallback model: {clean_name}")
+                    return genai.GenerativeModel(clean_name)
+
+        except Exception as e:
+            logger.warning(f"Could not list models: {e}")
+
+        # Default fallback
+        default_model = 'gemini-1.5-flash-latest'
+        logger.info(f"Using default model: {default_model}")
+        return genai.GenerativeModel(default_model)
 
     def _rate_limit(self):
         """Apply rate limiting between requests."""
@@ -118,17 +174,29 @@ Page types:
                 response = self.model.generate_content([prompt, image])
                 return response.text
             except Exception as e:
-                error_msg = str(e).lower()
+                error_str = str(e)
+                error_msg = error_str.lower()
 
-                # Check for rate limiting
-                if "429" in str(e) or "rate" in error_msg or "quota" in error_msg:
+                # Non-retryable errors - fail immediately
+                if "404" in error_str or "not found" in error_msg:
+                    logger.error(f"Model not found error (non-retryable): {e}")
+                    raise
+                if "401" in error_str or "403" in error_str or "invalid api key" in error_msg:
+                    logger.error(f"Authentication error (non-retryable): {e}")
+                    raise
+                if "400" in error_str and "invalid" in error_msg:
+                    logger.error(f"Invalid request error (non-retryable): {e}")
+                    raise
+
+                # Check for rate limiting - these are retryable
+                if "429" in error_str or "rate" in error_msg or "quota" in error_msg or "resource" in error_msg:
                     if attempt < retries:
                         wait_time = backoff * (2 ** attempt)
                         logger.warning(f"Rate limited. Waiting {wait_time}s before retry {attempt + 1}")
                         time.sleep(wait_time)
                         continue
 
-                # Check for other retriable errors
+                # Other errors - retry with backoff
                 if attempt < retries:
                     wait_time = backoff * (2 ** attempt)
                     logger.warning(f"API error: {e}. Retrying in {wait_time}s (attempt {attempt + 1})")

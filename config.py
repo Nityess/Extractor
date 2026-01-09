@@ -9,6 +9,9 @@ BASE_DIR = Path(__file__).parent.resolve()
 
 # API Configuration
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "your-api-key-here")
+# Model name - leave empty for auto-detection, or specify one of:
+# 'gemini-1.5-flash-latest', 'gemini-1.5-flash', 'gemini-1.5-pro-latest', 'gemini-2.0-flash-exp'
+GEMINI_MODEL_NAME = os.environ.get("GEMINI_MODEL_NAME", "")
 
 # Folder paths
 INPUT_FOLDER = BASE_DIR / "input_pdfs"
