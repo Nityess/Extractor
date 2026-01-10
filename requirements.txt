@@ -3,6 +3,11 @@
 # Google Gemini API
 google-generativeai>=0.3.0
 
+# MinerU - Advanced PDF Extraction (optional, for better OCR)
+# Install with: pip install "mineru[all]"
+# Note: Requires 16GB+ RAM, Python 3.10-3.13
+# mineru>=2.0.0
+
 # PDF Processing
 pdf2image>=1.16.0
 Pillow>=10.0.0
@@ -24,3 +29,6 @@ eventlet>=0.33.0
 
 # Utilities
 python-dotenv>=1.0.0
+
+# For structured data extraction from MinerU markdown
+regex>=2023.0.0

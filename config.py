@@ -40,6 +40,16 @@ MIN_CONFIDENCE = "medium"  # Flag if confidence is below this
 # PDF processing settings
 PDF_DPI = 200  # Resolution for PDF to image conversion
 
+# MinerU settings
+# Extraction method: 'gemini' (default), 'mineru', or 'hybrid' (MinerU + Gemini)
+EXTRACTION_METHOD = os.environ.get("EXTRACTION_METHOD", "gemini")
+# MinerU backend: 'auto', 'pipeline' (CPU only), 'vlm', 'hybrid'
+MINERU_BACKEND = os.environ.get("MINERU_BACKEND", "pipeline")
+# Whether to use Gemini for validation after MinerU extraction
+USE_GEMINI_VALIDATION = os.environ.get("USE_GEMINI_VALIDATION", "true").lower() == "true"
+# MinerU temp output directory
+MINERU_OUTPUT_DIR = OUTPUT_FOLDER / "mineru_temp"
+
 # Flask settings
 FLASK_SECRET_KEY = os.environ.get("FLASK_SECRET_KEY", "dev-secret-key-change-in-production")
 UPLOAD_ALLOWED_EXTENSIONS = {"pdf"}

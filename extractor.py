@@ -1,6 +1,7 @@
 """
 Main extraction module for pharmaceutical PDF data extraction.
 Orchestrates the PDF processing, data extraction, and validation pipeline.
+Supports multiple extraction methods: Gemini AI, MinerU, or hybrid.
 """
 import json
 import logging
@@ -17,23 +18,61 @@ from gemini_client import GeminiClient
 from data_validator import DataValidator, validate_and_categorize
 from excel_handler import ExcelHandler
 
+# Import MinerU processor (optional)
+try:
+    from mineru_processor import MinerUProcessor, PharmaPDFParser, MINERU_AVAILABLE
+except ImportError:
+    MINERU_AVAILABLE = False
+    MinerUProcessor = None
+    PharmaPDFParser = None
+
 logger = logging.getLogger(__name__)
 
 
 class PDFExtractor:
     """Main class for extracting data from pharmaceutical PDFs."""
 
-    def __init__(self, api_key: str = None):
+    def __init__(self, api_key: str = None, extraction_method: str = None):
         """
         Initialize the PDF extractor.
 
         Args:
             api_key: Gemini API key (uses config if not provided)
+            extraction_method: 'gemini', 'mineru', or 'hybrid' (uses config if not provided)
         """
         self.pdf_processor = PDFProcessor()
-        self.gemini_client = GeminiClient(api_key=api_key)
         self.validator = DataValidator()
         self.excel_handler = ExcelHandler()
+
+        # Determine extraction method
+        self.extraction_method = extraction_method or getattr(config, 'EXTRACTION_METHOD', 'gemini')
+        logger.info(f"Extraction method: {self.extraction_method}")
+
+        # Initialize Gemini client (used for gemini and hybrid methods)
+        if self.extraction_method in ('gemini', 'hybrid'):
+            self.gemini_client = GeminiClient(api_key=api_key)
+        else:
+            self.gemini_client = None
+
+        # Initialize MinerU processor (used for mineru and hybrid methods)
+        if self.extraction_method in ('mineru', 'hybrid') and MINERU_AVAILABLE:
+            mineru_backend = getattr(config, 'MINERU_BACKEND', 'pipeline')
+            self.mineru_processor = MinerUProcessor(
+                output_dir=getattr(config, 'MINERU_OUTPUT_DIR', None),
+                backend=mineru_backend
+            )
+            self.pharma_parser = PharmaPDFParser()
+            logger.info(f"MinerU initialized with backend: {mineru_backend}")
+        else:
+            self.mineru_processor = None
+            self.pharma_parser = None
+            if self.extraction_method in ('mineru', 'hybrid'):
+                logger.warning("MinerU requested but not available. Install with: pip install 'mineru[all]'")
+                if self.extraction_method == 'mineru':
+                    # Fall back to Gemini if MinerU-only was requested but not available
+                    self.extraction_method = 'gemini'
+                    self.gemini_client = GeminiClient(api_key=api_key)
+                    logger.info("Falling back to Gemini extraction")
 
         # Progress tracking
         self.progress_file = config.PROGRESS_FILE
@@ -114,9 +153,28 @@ class PDFExtractor:
         Returns:
             Dictionary with extraction results
         """
+        # Route to appropriate method based on extraction method
+        if self.extraction_method == 'mineru' and self.mineru_processor:
+            return self._process_with_mineru(pdf_path)
+        elif self.extraction_method == 'hybrid' and self.mineru_processor:
+            return self._process_with_hybrid(pdf_path)
+        else:
+            return self._process_with_gemini(pdf_path)
+
+    def _process_with_gemini(self, pdf_path: Path) -> Dict:
+        """
+        Process PDF using Gemini AI for extraction.
+
+        Args:
+            pdf_path: Path to the PDF file
+
+        Returns:
+            Dictionary with extraction results
+        """
         result = {
             'filename': pdf_path.name,
             'status': 'processing',
+            'method': 'gemini',
             'credit_note': None,
             'products': [],
             'invoices': [],
@@ -128,7 +186,7 @@ class PDFExtractor:
 
         try:
             # Step 1: Convert PDF to images
-            logger.info(f"Processing: {pdf_path.name}")
+            logger.info(f"Processing (Gemini): {pdf_path.name}")
             images = self.pdf_processor.convert_pdf_to_images(pdf_path)
             logger.info(f"Converted {len(images)} pages")
 
@@ -189,6 +247,247 @@ class PDFExtractor:
             logger.error(f"Failed to process {pdf_path.name}: {e}")
 
         return result
+
+    def _process_with_mineru(self, pdf_path: Path) -> Dict:
+        """
+        Process PDF using MinerU for OCR and text extraction.
+
+        Args:
+            pdf_path: Path to the PDF file
+
+        Returns:
+            Dictionary with extraction results
+        """
+        result = {
+            'filename': pdf_path.name,
+            'status': 'processing',
+            'method': 'mineru',
+            'credit_note': None,
+            'products': [],
+            'invoices': [],
+            'merged': [],
+            'valid': [],
+            'flagged': [],
+            'errors': []
+        }
+
+        try:
+            logger.info(f"Processing (MinerU): {pdf_path.name}")
+
+            # Step 1: Extract text using MinerU
+            extracted = self.mineru_processor.extract_text_from_pdf(pdf_path)
+            markdown_text = extracted.get('markdown', '')
+
+            if not markdown_text:
+                raise ValueError("MinerU extracted no text from PDF")
+
+            logger.info(f"Extracted {len(markdown_text)} characters of text")
+
+            # Step 2: Split into pages and classify
+            # MinerU markdown typically has page breaks or we process as a whole
+            pages = self._split_into_pages(markdown_text)
+
+            credit_note = None
+            claim_products = []
+            invoice_data = []
+
+            for page_num, page_text in enumerate(pages, 1):
+                # Classify page type
+                page_type = self.pharma_parser.classify_page(page_text)
+                logger.debug(f"Page {page_num}: {page_type}")
+
+                # Extract based on page type
+                if page_type == 'credit_note' and credit_note is None:
+                    credit_note = self.pharma_parser.extract_credit_note_number(page_text)
+                    result['credit_note'] = credit_note
+                    logger.info(f"Found Credit Note: {credit_note}")
+
+                elif page_type == 'claim_letter':
+                    products = self.pharma_parser.extract_products_from_claim_letter(page_text)
+                    claim_products.extend(products)
+                    result['products'] = claim_products
+                    logger.info(f"Found {len(products)} products in claim letter")
+
+                elif page_type == 'yeti_invoice':
+                    inv_data = self.pharma_parser.extract_invoice_items(page_text)
+                    invoice_data.append(inv_data)
+                    result['invoices'].append(inv_data)
+                    logger.info(f"Found invoice {inv_data.get('invoice_number')} with {len(inv_data.get('items', []))} items")
+
+            # Step 3: Match batches
+            merged_products = self.validator.match_batches(claim_products, invoice_data)
+            result['merged'] = merged_products
+
+            # Step 4: Validate and categorize
+            valid_rows, flagged_rows = validate_and_categorize(
+                credit_note or "UNKNOWN",
+                merged_products,
+                self.validator
+            )
+
+            result['valid'] = valid_rows
+            result['flagged'] = flagged_rows
+            result['status'] = 'success'
+
+            logger.info(f"Completed {pdf_path.name}: {len(valid_rows)} valid, {len(flagged_rows)} flagged")
+
+            # Cleanup MinerU temp files
+            self.mineru_processor.cleanup(pdf_path.stem)
+
+        except Exception as e:
+            result['status'] = 'failed'
+            result['errors'].append(str(e))
+            logger.error(f"Failed to process {pdf_path.name}: {e}")
+
+        return result
+
+    def _process_with_hybrid(self, pdf_path: Path) -> Dict:
+        """
+        Process PDF using MinerU for OCR, then Gemini for complex extraction.
+
+        Args:
+            pdf_path: Path to the PDF file
+
+        Returns:
+            Dictionary with extraction results
+        """
+        result = {
+            'filename': pdf_path.name,
+            'status': 'processing',
+            'method': 'hybrid',
+            'credit_note': None,
+            'products': [],
+            'invoices': [],
+            'merged': [],
+            'valid': [],
+            'flagged': [],
+            'errors': []
+        }
+
+        try:
+            logger.info(f"Processing (Hybrid): {pdf_path.name}")
+
+            # Step 1: Try MinerU first for text extraction
+            try:
+                extracted = self.mineru_processor.extract_text_from_pdf(pdf_path)
+                markdown_text = extracted.get('markdown', '')
+
+                if markdown_text:
+                    logger.info(f"MinerU extracted {len(markdown_text)} characters")
+
+                    # Try to extract structured data from MinerU output
+                    pages = self._split_into_pages(markdown_text)
+                    credit_note = None
+                    claim_products = []
+                    invoice_data = []
+
+                    for page_num, page_text in enumerate(pages, 1):
+                        page_type = self.pharma_parser.classify_page(page_text)
+
+                        if page_type == 'credit_note' and credit_note is None:
+                            credit_note = self.pharma_parser.extract_credit_note_number(page_text)
+
+                        elif page_type == 'claim_letter':
+                            products = self.pharma_parser.extract_products_from_claim_letter(page_text)
+                            claim_products.extend(products)
+
+                        elif page_type == 'yeti_invoice':
+                            inv_data = self.pharma_parser.extract_invoice_items(page_text)
+                            invoice_data.append(inv_data)
+
+                    result['credit_note'] = credit_note
+                    result['products'] = claim_products
+                    result['invoices'] = invoice_data
+
+                    # Cleanup
+                    self.mineru_processor.cleanup(pdf_path.stem)
+
+            except Exception as mineru_error:
+                logger.warning(f"MinerU extraction failed: {mineru_error}, falling back to Gemini")
+
+            # Step 2: Use Gemini for pages that need better extraction or validation
+            use_gemini_validation = getattr(config, 'USE_GEMINI_VALIDATION', True)
+
+            if use_gemini_validation or not result['products']:
+                # Convert to images for Gemini
+                images = self.pdf_processor.convert_pdf_to_images(pdf_path)
+
+                # If MinerU didn't find products or credit note, use Gemini
+                if not result['credit_note'] or not result['products']:
+                    logger.info("Using Gemini for missing data extraction")
+
+                    for page_num, image in enumerate(images, 1):
+                        page_info = self.gemini_client.detect_page_type(image)
+                        page_type = page_info.get('page_type', 'ignore')
+
+                        if page_type == 'credit_note' and not result['credit_note']:
+                            cn_data = self.gemini_client.extract_credit_note(image)
+                            result['credit_note'] = cn_data.get('credit_note_number')
+                            logger.info(f"Gemini found Credit Note: {result['credit_note']}")
+
+                        elif page_type == 'claim_letter' and not result['products']:
+                            cl_data = self.gemini_client.extract_claim_letter(image)
+                            products = cl_data.get('products', [])
+                            result['products'].extend(products)
+                            logger.info(f"Gemini found {len(products)} products")
+
+                        elif page_type == 'yeti_invoice':
+                            inv_data = self.gemini_client.extract_yeti_invoice(image)
+                            # Merge with existing invoice data
+                            if inv_data.get('items'):
+                                result['invoices'].append(inv_data)
+                                logger.info(f"Gemini found invoice {inv_data.get('invoice_number')}")
+
+            # Step 3: Match batches
+            merged_products = self.validator.match_batches(result['products'], result['invoices'])
+            result['merged'] = merged_products
+
+            # Step 4: Validate and categorize
+            valid_rows, flagged_rows = validate_and_categorize(
+                result['credit_note'] or "UNKNOWN",
+                merged_products,
+                self.validator
+            )
+
+            result['valid'] = valid_rows
+            result['flagged'] = flagged_rows
+            result['status'] = 'success'
+
+            logger.info(f"Completed {pdf_path.name}: {len(valid_rows)} valid, {len(flagged_rows)} flagged")
+
+        except Exception as e:
+            result['status'] = 'failed'
+            result['errors'].append(str(e))
+            logger.error(f"Failed to process {pdf_path.name}: {e}")
+
+        return result
+
+    def _split_into_pages(self, text: str) -> List[str]:
+        """
+        Split extracted text into pages.
+
+        Args:
+            text: Full extracted text
+
+        Returns:
+            List of page texts
+        """
+        # MinerU typically uses page breaks or horizontal rules
+        # Try different splitting strategies
+
+        # Try splitting by page break markers
+        if '\f' in text:  # Form feed character
+            pages = text.split('\f')
+        elif '---' in text:  # Markdown horizontal rule
+            pages = [p.strip() for p in text.split('---') if p.strip()]
+        elif '\n\n\n' in text:  # Multiple newlines
+            # Group by large gaps
+            pages = [p.strip() for p in text.split('\n\n\n') if p.strip()]
+        else:
+            # Treat as single page
+            pages = [text]
+
+        return pages
 
     def _save_batch_data(self, force: bool = False):
         """
@@ -345,17 +644,18 @@ class PDFExtractor:
         }
 
 
-def create_extractor(api_key: str = None) -> PDFExtractor:
+def create_extractor(api_key: str = None, extraction_method: str = None) -> PDFExtractor:
     """
     Create a PDFExtractor instance.
 
     Args:
         api_key: Optional API key
+        extraction_method: 'gemini', 'mineru', or 'hybrid'
 
     Returns:
         PDFExtractor instance
     """
-    return PDFExtractor(api_key=api_key)
+    return PDFExtractor(api_key=api_key, extraction_method=extraction_method)
 
 
 # CLI entry point
@@ -364,11 +664,13 @@ if __name__ == '__main__':
 
     parser = argparse.ArgumentParser(description='Extract data from pharmaceutical PDFs')
     parser.add_argument('--api-key', help='Gemini API key')
+    parser.add_argument('--method', choices=['gemini', 'mineru', 'hybrid'], default=None,
+                        help='Extraction method: gemini (AI), mineru (OCR), or hybrid (both)')
     parser.add_argument('--status', action='store_true', help='Show current status')
 
     args = parser.parse_args()
 
-    extractor = create_extractor(api_key=args.api_key)
+    extractor = create_extractor(api_key=args.api_key, extraction_method=args.method)
 
     if args.status:
         status = extractor.get_status()
@@ -378,7 +680,9 @@ if __name__ == '__main__':
         print(f"  Flagged: {status['flagged_count']}")
         print(f"  Failed: {status['failed_count']}")
         print(f"  Output: {status['output_file']}")
+        print(f"\nMinerU Available: {MINERU_AVAILABLE}")
     else:
+        print(f"\nUsing extraction method: {extractor.extraction_method}")
         summary = extractor.process_all_pdfs()
         print(f"\nCompleted:")
         print(f"  Total: {summary['total']}")

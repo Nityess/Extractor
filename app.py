@@ -21,7 +21,7 @@ from pdf_processor import get_unprocessed_pdfs, PDFProcessor
 from gemini_client import GeminiClient
 from data_validator import DataValidator
 from excel_handler import ExcelHandler
-from extractor import PDFExtractor
+from extractor import PDFExtractor, MINERU_AVAILABLE
 
 # Initialize Flask app
 app = Flask(__name__)
@@ -102,7 +102,7 @@ def progress_callback(current, total, filename, status):
     add_log(f"[{current}/{total}] {filename}: {status}")
 
 
-def process_pdfs_background(api_key):
+def process_pdfs_background(api_key, extraction_method='gemini'):
     """Background thread for processing PDFs."""
     global processing_state
 
@@ -112,9 +112,11 @@ def process_pdfs_background(api_key):
             processing_state['results'] = {'processed': 0, 'failed': 0, 'flagged': 0}
             processing_state['logs'] = []
 
-        add_log("Starting PDF processing...")
+        add_log(f"Starting PDF processing with method: {extraction_method}")
 
-        extractor = PDFExtractor(api_key=api_key)
+        extractor = PDFExtractor(api_key=api_key, extraction_method=extraction_method)
+        add_log(f"Using extraction method: {extractor.extraction_method}")
+
         summary = extractor.process_all_pdfs(callback=progress_callback)
 
         add_log(f"Processing complete: {summary['processed']} processed, {summary['failed']} failed")
@@ -152,6 +154,9 @@ def index():
     processed_pdfs = list(config.PROCESSED_FOLDER.glob("*.pdf"))
     failed_pdfs = list(config.FAILED_FOLDER.glob("*.pdf"))
 
+    # Get current extraction method from config
+    current_method = getattr(config, 'EXTRACTION_METHOD', 'gemini')
+
     return render_template('index.html',
         pending_count=len(unprocessed),
         processed_count=len(processed_pdfs),
@@ -159,7 +164,9 @@ def index():
         extracted_rows=stats['extracted_count'],
         flagged_rows=stats['flagged_count'],
         is_processing=processing_state['is_processing'],
-        has_api_key=bool(os.environ.get('GEMINI_API_KEY') or config.GEMINI_API_KEY != 'your-api-key-here')
+        has_api_key=bool(os.environ.get('GEMINI_API_KEY') or config.GEMINI_API_KEY != 'your-api-key-here'),
+        mineru_available=MINERU_AVAILABLE,
+        extraction_method=current_method
     )
 
 
@@ -209,15 +216,31 @@ def start_processing():
     # Get API key from form or environment
     api_key = request.form.get('api_key') or os.environ.get('GEMINI_API_KEY') or config.GEMINI_API_KEY
 
-    if not api_key or api_key == 'your-api-key-here':
-        return jsonify({'error': 'No API key provided'}), 400
+    # Get extraction method from form or config
+    extraction_method = request.form.get('extraction_method') or getattr(config, 'EXTRACTION_METHOD', 'gemini')
+
+    # Validate extraction method
+    if extraction_method not in ('gemini', 'mineru', 'hybrid'):
+        extraction_method = 'gemini'
+
+    # Check if API key is needed (not needed for mineru-only)
+    if extraction_method != 'mineru':
+        if not api_key or api_key == 'your-api-key-here':
+            return jsonify({'error': 'No API key provided'}), 400
+
+    # Check if MinerU is available when requested
+    if extraction_method in ('mineru', 'hybrid') and not MINERU_AVAILABLE:
+        if extraction_method == 'mineru':
+            return jsonify({'error': 'MinerU is not installed. Install with: pip install "mineru[all]"'}), 400
+        # For hybrid, fall back to gemini
+        extraction_method = 'gemini'
 
     # Start processing in background thread
-    thread = threading.Thread(target=process_pdfs_background, args=(api_key,))
+    thread = threading.Thread(target=process_pdfs_background, args=(api_key, extraction_method))
     thread.daemon = True
     thread.start()
 
-    return jsonify({'status': 'started'})
+    return jsonify({'status': 'started', 'method': extraction_method})
 
 
 @app.route('/status')

@@ -183,20 +183,88 @@
     </div>
 </div>
 
+<!-- Extraction Method Selection Card -->
+<div class="card mb-4">
+    <div class="card-header">
+        <h5 class="mb-0"><i class="bi bi-gear"></i> Extraction Method</h5>
+    </div>
+    <div class="card-body">
+        <div class="row">
+            <div class="col-md-4">
+                <div class="form-check">
+                    <input class="form-check-input" type="radio" name="extractionMethod" id="methodGemini"
+                           value="gemini" {% if extraction_method == 'gemini' %}checked{% endif %}>
+                    <label class="form-check-label" for="methodGemini">
+                        <strong>Gemini AI</strong>
+                        <small class="text-muted d-block">Uses Google Gemini Vision for extraction. Requires API key.</small>
+                    </label>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="form-check">
+                    <input class="form-check-input" type="radio" name="extractionMethod" id="methodMineru"
+                           value="mineru" {% if extraction_method == 'mineru' %}checked{% endif %}
+                           {% if not mineru_available %}disabled{% endif %}>
+                    <label class="form-check-label" for="methodMineru">
+                        <strong>MinerU OCR</strong>
+                        {% if mineru_available %}
+                        <span class="badge bg-success">Available</span>
+                        {% else %}
+                        <span class="badge bg-secondary">Not Installed</span>
+                        {% endif %}
+                        <small class="text-muted d-block">Local OCR processing. No API key needed.</small>
+                    </label>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="form-check">
+                    <input class="form-check-input" type="radio" name="extractionMethod" id="methodHybrid"
+                           value="hybrid" {% if extraction_method == 'hybrid' %}checked{% endif %}
+                           {% if not mineru_available %}disabled{% endif %}>
+                    <label class="form-check-label" for="methodHybrid">
+                        <strong>Hybrid</strong>
+                        {% if mineru_available %}
+                        <span class="badge bg-info">Recommended</span>
+                        {% else %}
+                        <span class="badge bg-secondary">Not Available</span>
+                        {% endif %}
+                        <small class="text-muted d-block">MinerU for OCR + Gemini for validation.</small>
+                    </label>
+                </div>
+            </div>
+        </div>
+        {% if not mineru_available %}
+        <div class="alert alert-info mt-3 mb-0">
+            <i class="bi bi-info-circle"></i> MinerU is not installed.
+            To enable MinerU extraction, run: <code>pip install "mineru[all]"</code>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
 <!-- API Key Modal -->
 <div class="modal fade" id="apiKeyModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title"><i class="bi bi-key"></i> Enter Gemini API Key</h5>
+                <h5 class="modal-title"><i class="bi bi-key"></i> Configure Processing</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <form id="apiKeyForm">
                 <div class="modal-body">
-                    <p>Enter your Google Gemini API key to start processing PDFs.</p>
                     <div class="mb-3">
-                        <label for="apiKey" class="form-label">API Key</label>
-                        <input type="password" class="form-control" id="apiKey" name="api_key" required>
+                        <label class="form-label">Extraction Method</label>
+                        <select class="form-select" id="modalExtractionMethod" name="extraction_method">
+                            <option value="gemini">Gemini AI (requires API key)</option>
+                            {% if mineru_available %}
+                            <option value="mineru">MinerU OCR (no API key needed)</option>
+                            <option value="hybrid">Hybrid (MinerU + Gemini)</option>
+                            {% endif %}
+                        </select>
+                    </div>
+                    <div class="mb-3" id="apiKeySection">
+                        <label for="apiKey" class="form-label">Gemini API Key</label>
+                        <input type="password" class="form-control" id="apiKey" name="api_key">
                         <div class="form-text">
                             Get your API key from <a href="https://makersuite.google.com/app/apikey" target="_blank">Google AI Studio</a>
                         </div>
@@ -220,33 +288,72 @@ document.addEventListener('DOMContentLoaded', function() {
     const socket = io();
     const hasApiKey = {{ 'true' if has_api_key else 'false' }};
     const isProcessing = {{ 'true' if is_processing else 'false' }};
+    const mineruAvailable = {{ 'true' if mineru_available else 'false' }};
+
+    // Get selected extraction method from radio buttons
+    function getSelectedMethod() {
+        const selected = document.querySelector('input[name="extractionMethod"]:checked');
+        return selected ? selected.value : 'gemini';
+    }
+
+    // Check if API key is needed for selected method
+    function needsApiKey(method) {
+        return method !== 'mineru';
+    }
 
     // Start processing button
     const startBtn = document.getElementById('startProcessingBtn');
     if (startBtn) {
         startBtn.addEventListener('click', function() {
-            if (!hasApiKey) {
+            const method = getSelectedMethod();
+            if (needsApiKey(method) && !hasApiKey) {
+                // Sync method to modal
+                document.getElementById('modalExtractionMethod').value = method;
+                updateApiKeyVisibility();
                 const modal = new bootstrap.Modal(document.getElementById('apiKeyModal'));
                 modal.show();
             } else {
-                startProcessing();
+                startProcessing(null, method);
             }
         });
+    }
+
+    // Modal method change - show/hide API key section
+    const modalMethod = document.getElementById('modalExtractionMethod');
+    if (modalMethod) {
+        modalMethod.addEventListener('change', updateApiKeyVisibility);
+    }
+
+    function updateApiKeyVisibility() {
+        const method = document.getElementById('modalExtractionMethod').value;
+        const apiKeySection = document.getElementById('apiKeySection');
+        const apiKeyInput = document.getElementById('apiKey');
+        if (method === 'mineru') {
+            apiKeySection.style.display = 'none';
+            apiKeyInput.removeAttribute('required');
+        } else {
+            apiKeySection.style.display = 'block';
+            if (!hasApiKey) {
+                apiKeyInput.setAttribute('required', 'required');
+            }
+        }
     }
 
     // API key form
     document.getElementById('apiKeyForm').addEventListener('submit', function(e) {
         e.preventDefault();
         const apiKey = document.getElementById('apiKey').value;
-        startProcessing(apiKey);
+        const method = document.getElementById('modalExtractionMethod').value;
+        startProcessing(apiKey, method);
         bootstrap.Modal.getInstance(document.getElementById('apiKeyModal')).hide();
     });
 
-    function startProcessing(apiKey = null) {
+    function startProcessing(apiKey = null, method = 'gemini') {
         const formData = new FormData();
         if (apiKey) {
             formData.append('api_key', apiKey);
         }
+        formData.append('extraction_method', method);
 
         fetch('/process', {
             method: 'POST',
@@ -259,6 +366,8 @@ document.addEventListener('DOMContentLoaded', function() {
             } else {
                 document.getElementById('progressSection').classList.remove('d-none');
                 if (startBtn) startBtn.disabled = true;
+                addLogEntry({timestamp: new Date().toLocaleTimeString(), level: 'info',
+                            message: 'Started processing with method: ' + (data.method || method)});
             }
         });
     }
